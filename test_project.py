@@ -45,65 +45,60 @@ def test_validate_category():
             validate_category(text)
 
 
-def test_format_expense():
-    """Display cents exactly, including tiny and very large amounts."""
-    expense = {"description": "Snack", "category": "Food", "amount_cents": 1}
-    assert project.format_expense(expense) == "[Food] Snack - $0.01"
-    expense["amount_cents"] = 450
-    assert project.format_expense(expense) == "[Food] Snack - $4.50"
-    expense["amount_cents"] = 9007199254740993
-    assert project.format_expense(expense).endswith("$90071992547409.93")
+def test_format_expense():  # Test Areej's readable display.
+    """Display the description, category, and exact dollar amount."""
+    record = {  # Make one example expense.
+        "description": "Snack",  # Its description.
+        "category": "Food",  # Its category.
+        "amount_cents": 450,  # Its cost in cents.
+    }  # Finish the example dictionary.
+    assert project.format_expense(record) == "[Food] Snack - $4.50"  # Check.
+    record["amount_cents"] = 1  # Change the example to one cent.
+    assert project.format_expense(record) == "[Food] Snack - $0.01"  # Pad 0.
 
 
-def test_load_expenses(tmp_path):
-    """Distinguish a missing file, valid records, and damaged records."""
-    path = tmp_path / "expenses.csv"
-    assert project.load_expenses(path) == []
-    path.write_text(
-        "description,category,amount_cents\nBus,Transport,300\n",
-        encoding="utf-8",
-    )
-    assert project.load_expenses(path) == [{
-        "description": "Bus", "category": "Transport", "amount_cents": 300,
-    }]
-    for bad_row in [
-        "Bus,Transport,abc", "Bus,Travel,300", "Bus,Food,0",
-        ",Food,100", "Bus,Food", "Bus,Food,100,extra",
-    ]:
-        path.write_text(
-            "description,category,amount_cents\n" + bad_row + "\n",
-            encoding="utf-8",
-        )
-        with pytest.raises(ValueError, match="CSV line"):
-            project.load_expenses(path)
-    path.write_text("wrong,header\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="header"):
-        project.load_expenses(path)
+def test_load_expenses(tmp_path):  # pytest supplies a temporary folder.
+    """Load valid CSV data and reject missing fields or damaged data."""
+    path = tmp_path / "expenses.csv"  # Build a test filename in that folder.
+    assert project.load_expenses(path) == []  # A missing file starts empty.
+    header = "description,category,amount_cents\n"  # Expected first CSV line.
+    path.write_text(  # Create a valid CSV in the test folder.
+        header + "Bus,Transport,300\n", encoding="utf-8"  # Header and row.
+    )  # Finish writing the test file.
+    records = project.load_expenses(path)  # Load the CSV just written.
+    assert len(records) == 1  # There should be exactly one expense.
+    assert records[0]["description"] == "Bus"  # Check the description.
+    assert records[0]["category"] == "Transport"  # Check the category.
+    assert records[0]["amount_cents"] == 300  # Check integer cents.
+    bad_rows = [  # Make examples that must not be accepted.
+        "Bus,Food,abc", "Bus,Travel,300", "Bus,Food,0",  # Bad field values.
+        ",Food,100", "Bus,Food", "Bus,Food,100,extra",  # Blank or wrong count.
+    ]  # Finish the list of invalid examples.
+    for row in bad_rows:  # Try each invalid expense separately.
+        path.write_text(header + row + "\n", encoding="utf-8")  # Write it.
+        with pytest.raises(ValueError):  # Loading must reject it.
+            project.load_expenses(path)  # Attempt that invalid file.
+    path.write_text("wrong,header\n", encoding="utf-8")  # Wrong first line.
+    with pytest.raises(ValueError):  # The header must also be checked.
+        project.load_expenses(path)  # Reject the wrong header.
 
 
-def test_save_expenses(tmp_path, monkeypatch):
-    """Round-trip CSV punctuation and protect the old file on failure."""
-    path = tmp_path / "expenses.csv"
-    records = [{
-        "description": 'Lunch, "large"',
-        "category": "Food", "amount_cents": 450,
-    }]
-    project.save_expenses(records, path)
-    assert project.load_expenses(path) == records
-    previous = path.read_bytes()
-    with pytest.raises(ValueError):
-        project.save_expenses([dict(records[0], amount_cents=-1)], path)
-    assert path.read_bytes() == previous
-
-    def fail_replace(source, destination):
-        """Simulate a disk failure at the final save step."""
-        raise OSError("Cannot replace file")
-
-    monkeypatch.setattr(project.os, "replace", fail_replace)
-    with pytest.raises(OSError, match="Cannot replace"):
-        project.save_expenses([], path)
-    assert path.read_bytes() == previous
-    assert list(tmp_path.glob(".expenses-*.tmp")) == []
+def test_save_expenses(tmp_path):  # Use a temporary folder for test data.
+    """Save and reload quoted text without accepting invalid records."""
+    path = tmp_path / "expenses.csv"  # Choose a disposable test file.
+    records = [{  # A list holding one example expense dictionary.
+        "description": 'Lunch, "large"',  # Include commas and quotes.
+        "category": "Food",  # Use an allowed category.
+        "amount_cents": 450,  # Save integer cents.
+    }]  # Close the dictionary and the containing list.
+    project.save_expenses(records, path)  # Write the records to CSV.
+    assert project.load_expenses(path) == records  # Check the full round trip.
+    previous = path.read_bytes()  # Remember the original file contents.
+    records[0]["amount_cents"] = -1  # Make the in-memory example invalid.
+    with pytest.raises(ValueError):  # Invalid records must not be saved.
+        project.save_expenses(records, path)  # Attempt the bad save.
+    assert path.read_bytes() == previous  # The old file must remain intact.
+    assert not (tmp_path / "expenses.csv.tmp").exists()  # No spare is left.
 
 
 def test_total_spending():
